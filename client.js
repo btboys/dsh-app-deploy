@@ -266,14 +266,19 @@ window.__ModuleLoader__.load({
             : h('div', { className: 'dad-jempty' }, emptyText)) : null)
     }
 
-    // 构建工具预设：选中即填充构建命令（可再手动编辑）
+    // 构建工具预设：选中即填充构建命令（可再手动补任务/参数）
     const BUILD_PRESETS = [
-      { tool: 'Gradle', cmd: './gradlew' },
-      { tool: 'Maven', cmd: 'mvn -DskipTests package' },
-      { tool: 'npm', cmd: 'npm run build' },
-      { tool: 'pnpm', cmd: 'pnpm run build' },
-      { tool: 'yarn', cmd: 'yarn build' },
+      { tool: 'Gradle', cmd: './gradlew', bins: ['gradlew', 'gradlew.bat'] },
+      { tool: 'Maven', cmd: 'mvn -DskipTests package', bins: ['mvn', 'mvnw', 'mvn.cmd', 'mvnw.cmd'] },
+      { tool: 'npm', cmd: 'npm run build', bins: ['npm', 'npm.cmd'] },
+      { tool: 'pnpm', cmd: 'pnpm run build', bins: ['pnpm', 'pnpm.cmd'] },
+      { tool: 'yarn', cmd: 'yarn build', bins: ['yarn', 'yarn.cmd'] },
     ]
+    // 按命令首个 token 识别工具：追加任务/参数后下拉仍保持选中，不会因整串不匹配而跳回占位项
+    function detectBuildPreset(cmd) {
+      const first = ((cmd || '').trim().split(/\s+/)[0] || '').toLowerCase().replace(/^\.\//, '')
+      return BUILD_PRESETS.find((p) => p.bins.includes(first)) || null
+    }
 
     function EnvCard({ env, selected, lastBuild, onSelect, onCopy, onDelete }) {
       const lb = lastBuild[env.id]
@@ -494,13 +499,14 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dad-inline' },
               h('select', {
                 className: 'dad-select', 'aria-label': '构建工具',
-                value: (BUILD_PRESETS.find((p) => p.cmd === (mod.buildCmd || '').trim()) || {}).cmd || '',
+                value: (detectBuildPreset(mod.buildCmd) || {}).cmd || '',
                 onChange: (ev) => { if (ev.target.value) onChange('buildCmd', ev.target.value) },
               },
                 h('option', { value: '' }, '构建工具…'),
                 BUILD_PRESETS.map((p) => h('option', { key: p.cmd, value: p.cmd }, p.tool))),
               h('input', {
                 className: 'dad-input', type: 'text', value: mod.buildCmd, 'aria-label': '构建命令',
+                placeholder: '选工具后在此补任务/参数，如 yarn build --mode staging',
                 onChange: (ev) => onChange('buildCmd', ev.target.value),
               }))),
           h(Field, { label: '执行目录（相对项目路径或绝对路径，留空 = 项目根目录）' },
