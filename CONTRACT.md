@@ -139,7 +139,7 @@ interface DeployRecord {
 | --- | --- | --- |
 | `deploy_list_envs` | – | `{ active?, envs }`：环境摘要（**密码剥离**，仅 hasPassword 标记）、SSH 目标、模块构建命令/产物路径/发布目标 |
 | `deploy_save_env` | `{ env: object }` | 创建/更新环境（同 id upsert）；整体校验，失败返回全部 `errors` 且不写盘；字段约束由注入系统提示词的 `CONFIG_GUIDE`（`dsh-app-deploy:config-guide` section）描述 |
-| `deploy_run` | `{ env: string, modules?: string[] }` | `{ code, status, durationMs, failedModule, failedStep, logTail }`；同步阻塞至部署结束；省略 modules = 全部启用模块（按配置顺序）；与面板共用部署锁，已有部署进行时失败 |
+| `deploy_run` | `{ env: string, modules?: string[] }` | `{ code, status, durationMs, failedModule?, failedStep?, logTail }`；**成功时省略 `failedModule`/`failedStep`（不返回 null**——工具输出 schema 的 `type` 只接受单个类型字符串，null 会被宿主判为非法输出）；同步阻塞至部署结束；省略 modules = 全部启用模块（按配置顺序）；与面板共用部署锁，已有部署进行时失败 |
 | `deploy_history` | `{ env?: string, limit?: number }` | 最近部署记录（新→旧，limit 默认 10、上限 50） |
 | `ssh_test_connection` | `{ host, port?, user, password?, keyFile?, options?, proxyType?, jumpHost?, jumpPort?, jumpUser?, jumpKeyFile?, proxyHost?, proxyPort? }` | `{ ok, ms?, error? }`；10s 超时；密钥/密码/agent 三种认证；支持跳板/代理参数 |
 

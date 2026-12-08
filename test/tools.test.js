@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { initConfig, getEnvs } from '../server/config.js'
 import { envSummaryForModel, saveEnvForModel } from '../server/tools.js'
-import { runDeploy } from '../server/deployment.js'
+import { runDeploy, deployRunResult } from '../server/deployment.js'
 
 test('envSummaryForModel：剥离密码，保留目标/模块关键信息', () => {
   const s = envSummaryForModel({
@@ -63,4 +63,30 @@ test('saveEnvForModel：校验失败整体拒绝不写盘，成功按 id upsert'
   assert.deepEqual(updated, { ok: true, envId: 'cat' })
   assert.equal(getEnvs().length, 1)
   assert.equal(getEnvs()[0].modules[0].buildDir, 'catering')
+})
+
+test('deployRunResult：成功时省略 failedModule/failedStep，不再返回 null', () => {
+  // 工具输出 schema 的 type 只接受单个类型字符串（宿主明确不支持 type 数组与 null），
+  // 成功部署若返回 null 会让宿主把合法结果判成 invalid output —— 这里锁死回归。
+  const ok = deployRunResult({ exitCode: 0, status: 'success', durationMs: 1200, logTail: 'done', failedModule: null, failedStep: null })
+  assert.deepEqual(ok, { code: 0, status: 'success', durationMs: 1200, logTail: 'done' })
+  assert.equal(Object.hasOwn(ok, 'failedModule'), false)
+  assert.equal(Object.hasOwn(ok, 'failedStep'), false)
+  assert.equal(JSON.stringify(ok).includes('null'), false)
+
+  // 可选字段只要出现就必须是 string，符合 schema 声明
+  for (const value of Object.values(ok)) assert.notEqual(typeof value, 'object')
+
+  const bad = deployRunResult({ exitCode: 1, status: 'failed', durationMs: 900, logTail: 'boom', failedModule: 'bs 前端', failedStep: '构建' })
+  assert.deepEqual(bad, { code: 1, status: 'failed', durationMs: 900, logTail: 'boom', failedModule: 'bs 前端', failedStep: '构建' })
+
+  // 空字符串同样视为缺失，避免出现 "非 null 但无意义" 的字段
+  const blank = deployRunResult({ exitCode: 0, status: 'success', durationMs: 1, logTail: '', failedModule: '', failedStep: '' })
+  assert.equal(Object.hasOwn(blank, 'failedModule'), false)
+  assert.equal(Object.hasOwn(blank, 'failedStep'), false)
+
+  // durationMs 同为可选 integer，异常态不是有限数字时同样省略，避免再触发一次假失败
+  const noDuration = deployRunResult({ exitCode: 0, status: 'success', durationMs: null, logTail: 'x', failedModule: null, failedStep: null })
+  assert.equal(Object.hasOwn(noDuration, 'durationMs'), false)
+  assert.deepEqual(noDuration, { code: 0, status: 'success', logTail: 'x' })
 })

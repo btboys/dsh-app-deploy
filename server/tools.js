@@ -61,6 +61,24 @@ export function envSummaryForModel(e) {
 const jsonRender = (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }]
 
 /**
+ * deploy_run 的工具输出 schema。
+ * failedModule/failedStep 是可选字段：宿主 schema 的 type 只接受单个类型字符串
+ * （不支持 type 数组，也没有 nullable），所以成功部署必须「省略」这两个字段，
+ * 由 deployment.js 的 deployRunResult 保证，返回 null 会被宿主判为非法输出。
+ */
+export const DEPLOY_RUN_OUTPUT_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    code: { type: 'integer', required: true },
+    status: { type: 'string', required: true },
+    durationMs: { type: 'integer' },
+    failedModule: { type: 'string' },
+    failedStep: { type: 'string' },
+    logTail: { type: 'string', required: true },
+  },
+}
+
+/**
  * 向 ctx.tools 注册 4 个工具。defineTool 由宿主解析（@deepseek-ai/dsh-tools），
  * 插件自身不依赖该包，保证脱离 dsh 宿主时模块仍可加载（如单元测试）。
  * @param {object} ctx cordis Context（需注入 tools 服务）
@@ -105,17 +123,7 @@ export function registerTools(ctx, defineTool, ensure) {
       modules: { type: 'array', items: { type: 'string' }, description: 'Module IDs in desired execution order. Omit for all enabled modules.' },
     },
     output: {
-      schema: {
-        type: 'object', additionalProperties: false,
-        properties: {
-          code: { type: 'integer', required: true },
-          status: { type: 'string', required: true },
-          durationMs: { type: 'integer' },
-          failedModule: { type: 'string' },
-          failedStep: { type: 'string' },
-          logTail: { type: 'string', required: true },
-        },
-      },
+      schema: DEPLOY_RUN_OUTPUT_SCHEMA,
       render: jsonRender,
     },
     execute: async (args) => {

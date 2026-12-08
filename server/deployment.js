@@ -575,14 +575,22 @@ export async function runDeploy(envId, moduleIds = []) {
   running = { clients: new Set(), done: false, label: `${env.name} / ${mods.map(m => m.name).join('+')}`, record: rec, logTail: '', lastCode: null }
   broadcast(`>>> 开始部署 [AI 工具] ${env.name} / ${mods.map(m => m.name).join('+')}\n`)
   await runDeployment(env, mods) // 结束后 running.done 已置位、rec 已补齐
-  return {
+  return deployRunResult(rec)
+}
+
+// deploy_run 的工具输出 schema 只接受单个 type 字符串（不支持 type 数组，也不支持 null），
+// 所以成功时「省略」failedModule/failedStep，而不是返回 null：
+// 返回 null 会让宿主校验失败，把一次成功的部署误报成 tool returned invalid output。
+export function deployRunResult(rec) {
+  const out = {
     code: rec.exitCode,
     status: rec.status,
-    durationMs: rec.durationMs,
-    failedModule: rec.failedModule,
-    failedStep: rec.failedStep,
     logTail: rec.logTail,
   }
+  if (Number.isFinite(rec.durationMs)) out.durationMs = rec.durationMs
+  if (typeof rec.failedModule === 'string' && rec.failedModule) out.failedModule = rec.failedModule
+  if (typeof rec.failedStep === 'string' && rec.failedStep) out.failedStep = rec.failedStep
+  return out
 }
 
 export function activeRecord() { return running && !running.done ? running.record : null }
