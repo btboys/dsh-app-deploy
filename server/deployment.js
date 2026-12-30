@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { promises as fsp, existsSync } from 'node:fs'
+import { promises as fsp, existsSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { getEnvs, instanceList, validateSshProxy } from './config.js'
 import { getHistory, saveHistory, LOGTAIL_CHARS } from './history.js'
@@ -267,11 +267,13 @@ async function cleanBuildDir(env, m) {
   }
 }
 
-// 组装 rclone 同步参数（SFTP 后端）：sync 自带 --delete 用于前端镜像，copy 不删用于服务端；
+// 组装 rclone 同步参数（SFTP 后端）：sync 自带 --delete 用于前端镜像，copy 不删用于服务端目录；
+// 服务端单文件用 copyto：copy 永远把目标当目录，会把已有 JAR 当成目录写进去（rsync 无此问题）
 // 密码用 obscure 混淆值（只进 spawn 参数，不进日志标签）；密钥取 SSH 自定义选项里的 -i
 export function buildRcloneArgs(target, m, local, rclone) {
   const isFront = m.kind === 'front'
-  const args = [isFront ? 'sync' : 'copy', local, `:sftp:${m.remotePath}`,
+  const isFile = !isFront && statSync(local.replace(/[\\/]+$/, ''), { throwIfNoEntry: false })?.isFile() === true
+  const args = [isFront ? 'sync' : isFile ? 'copyto' : 'copy', local, `:sftp:${m.remotePath}`,
     '--sftp-host', target.host, '--sftp-port', String(target.port), '--sftp-user', target.user,
     '--stats-one-line', '--stats', '10s', '-v']
   if (isFront) args.push('--exclude', '.user.ini') // 宝塔锁定文件；exclude 同时豁免 sync 的删除
@@ -364,7 +366,7 @@ export async function deployModule(env, m, sshpass, rclone = null) {
     let c2
     if (rclone) {
       const args = buildRcloneArgs(t, m, local, rclone)
-      c2 = await runStep(`${prefix} rclone ${isFront ? 'sync' : 'copy'} ${local} → :sftp:${m.remotePath}${isFront ? '（镜像 --delete）' : ''}`, [rclone.bin, ...args], {})
+      c2 = await runStep(`${prefix} rclone ${args[0]} ${local} → :sftp:${m.remotePath}${isFront ? '（镜像 --delete）' : ''}`, [rclone.bin, ...args], {})
     } else {
       const rsyncArgs = ['rsync', '-r', '-t', '-z', '-e', usePass ? `sshpass -e ${sshBase}` : sshBase]
       if (isFront) rsyncArgs.push('--delete', '--exclude=.user.ini') // 排除宝塔 .user.ini（chattr +i 锁定，--delete 无法删除且会导致退出码非 0）

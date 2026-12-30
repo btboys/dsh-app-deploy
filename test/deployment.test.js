@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { cleanTarget, buildRcloneArgs, sshProxyTokens, sshProxyShellArg, buildSshBase, testSsh } from '../server/deployment.js'
 
 const env = { projectPath: '/proj' }
@@ -45,9 +48,24 @@ test('buildRcloneArgs：前端 sync 镜像 + exclude，服务端 copy 不删', (
   assert.ok(front.includes('--sftp-pass') && front[front.indexOf('--sftp-pass') + 1] === 'obscured-pw')
 
   const server = buildRcloneArgs(env.ssh, mod({ kind: 'server', remotePath: '/opt/app' }), '/proj/build/libs/x.jar', rclone)
+  // 源不存在于磁盘时无法判定为单文件，保守用 copy
   assert.equal(server[0], 'copy')
   assert.ok(!server.includes('sync'))
   assert.ok(!server.includes('--exclude'))
+})
+
+test('buildRcloneArgs：服务端单文件走 copyto，目录源仍 copy', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dep-'))
+  const jar = path.join(dir, 'app.jar')
+  writeFileSync(jar, 'x')
+  const ssh = { host: 'h', port: 22, user: 'u', password: '', options: '' }
+  const rclone = { bin: 'rclone', pass: null }
+  assert.equal(buildRcloneArgs(ssh, mod({ remotePath: '/opt/app/app.jar' }), jar, rclone)[0], 'copyto')
+  // 无尾斜杠的目录源（同步目录本身）不能被当成单文件
+  assert.equal(buildRcloneArgs(ssh, mod({ remotePath: '/opt/app' }), dir, rclone)[0], 'copy')
+  assert.equal(buildRcloneArgs(ssh, mod({ remotePath: '/opt/app' }), dir + '/', rclone)[0], 'copy')
+  // 前端永远是 sync
+  assert.equal(buildRcloneArgs(ssh, mod({ kind: 'front', remotePath: '/www' }), jar, rclone)[0], 'sync')
 })
 
 test('buildRcloneArgs：无密码时取 SSH 选项里的 -i 作为密钥文件', () => {
