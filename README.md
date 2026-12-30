@@ -19,7 +19,7 @@
 | 依赖 | 版本 |
 | --- | --- |
 | Node.js | >= 22 |
-| DSH | >= 0.2.1-rc.3, < 0.3.0 |
+| DSH | ^0.4.0-rc.1 |
 | 部署机工具 | `rsync`（或 `rclone`）、`ssh`；rsync + SSH 密码时另需 `sshpass`（无 Windows 版） |
 
 > **同步工具回退**：本机有 `rsync` 优先用 rsync over ssh；没有 rsync 时自动回退 `rclone`（SFTP 后端）：前端模块用 `rclone sync`（自带镜像删除，等价 `--delete`），服务端模块目录用 `rclone copy`、单文件（如 JAR，`remotePath` 须写完整文件路径）用 `rclone copyto`（均不删除）。rclone 同步自身支持密码与密钥（密钥取 SSH 自定义选项里的 `-i`），不依赖 sshpass。
@@ -33,7 +33,7 @@
 插件发布在 npm，通过 DSH 插件管理器直接安装：
 
 ```text
-plugin_manager → action: install_bundle → target: dsh-app-deploy@0.6.5
+plugin_manager → action: install_bundle → target: dsh-app-deploy@0.6.7
 ```
 
 安装后刷新 DSH Web，左侧导航出现「部署」入口。
