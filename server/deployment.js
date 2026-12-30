@@ -297,10 +297,23 @@ export function buildRcloneArgs(target, m, local, rclone) {
   return args
 }
 
+// scp 参数（仅无 rsync 环境下的服务端单文件回退，Windows 自带 OpenSSH 可用）：
+// 目标是完整文件路径，不会像 rclone copy 那样把已有 JAR 当目录；密码仍依赖 sshpass
+export function buildScpArgs(target, local, remotePath, usePass) {
+  const args = []
+  if (usePass) args.push('sshpass', '-e')
+  args.push('scp', '-P', String(Number(target.port) || 22))
+  if (target.keyFile) args.push('-i', target.keyFile)
+  args.push(...sshProxyTokens(target))
+  if (target.options) args.push(...target.options.trim().split(/\s+/).filter(Boolean))
+  args.push(local, `${target.user}@${target.host}:${remotePath}`)
+  return args
+}
+
 // 返回退出码与失败阶段（清理/构建/同步/远程命令/健康检查），用于执行记录
-// rclone 非空时用 rclone（SFTP）替代 rsync 同步；rsyncEnv 同时承载 sshpass 的 SSHPASS
+// rclone 非空时用 rclone（SFTP）替代 rsync 同步；scpBin 非空（无 rsync）时服务端单文件优先 scp；rsyncEnv 同时承载 sshpass 的 SSHPASS
 // 发布目标不再作为参数：模块可能多实例（instanceList），逐实例在内部解析
-export async function deployModule(env, m, sshpass, rclone = null) {
+export async function deployModule(env, m, sshpass, rclone = null, scpBin = null) {
   // 0. 清理构建目录（恢复原 update-*.sh 行为）
   const c0 = await cleanBuildDir(env, m)
   if (c0 !== 0) return { code: c0, step: '清理' }
@@ -362,11 +375,21 @@ export async function deployModule(env, m, sshpass, rclone = null) {
     // 仅当该实例目标配置了密码才挂 sshpass（避免空 SSHPASS 破坏密钥/agent 认证）
     const usePass = sshpass && t.password
     const rsyncEnv = usePass ? { ...process.env, SSHPASS: t.password } : process.env
-    // 2. 同步：优先 rsync；本机没有时回退 rclone（--delete 仅用于前端模块，与原脚本行为一致）
+    // 2. 同步：优先 rsync；本机没有时，服务端单文件优先 scp（Windows 自带），其余回退 rclone
     let c2
-    if (rclone) {
+    const singleFile = !isFront && statSync(local.replace(/[\\/]+$/, ''), { throwIfNoEntry: false })?.isFile() === true
+    // 密码目标无 sshpass 时不能用 scp（会交互等待密码），留给 rclone copyto 走 SFTP 密码认证
+    const useScp = scpBin && singleFile && (!t.password || usePass)
+    if (useScp) {
+      const scpArgs = buildScpArgs(t, local, m.remotePath, usePass)
+      c2 = await runStep(`${prefix} scp ${local} → ${dest}:${m.remotePath}`, scpArgs, { env: rsyncEnv })
+    } else if (rclone) {
       const args = buildRcloneArgs(t, m, local, rclone)
       c2 = await runStep(`${prefix} rclone ${args[0]} ${local} → :sftp:${m.remotePath}${isFront ? '（镜像 --delete）' : ''}`, [rclone.bin, ...args], {})
+    } else if (scpBin) {
+      // 只有 scp：仅支持服务端单文件；前端镜像与目录模块需 rclone/rsync
+      broadcast(`${prefix} 错误: 未找到 rsync/rclone，scp 只能发布服务端单文件${isFront ? '（前端需镜像删除）' : singleFile ? '（SSH 密码需 sshpass，请改用密钥认证）' : '（目录模块请安装 rclone 或 rsync）'}\n`)
+      return { code: 127, step: instances.length > 1 ? `同步（${inst.label}）` : '同步' }
     } else {
       const rsyncArgs = ['rsync', '-r', '-t', '-z', '-e', usePass ? `sshpass -e ${sshBase}` : sshBase]
       if (isFront) rsyncArgs.push('--delete', '--exclude=.user.ini') // 排除宝塔 .user.ini（chattr +i 锁定，--delete 无法删除且会导致退出码非 0）
@@ -402,17 +425,18 @@ async function runDeployment(env, mods) {
     // 同步优先 rsync，缺失回退 rclone（SFTP）；ssh 仅 rsync 传输或有远程命令时需要
     const hasRsync = await which('rsync')
     const rcloneBin = hasRsync ? null : await which('rclone')
+    const scpBin = hasRsync ? null : await which('scp')
     const needSsh = mods.some(m => m.enabled && m.postCommand.trim())
     // 每个启用的模块按其 sshId 解析发布目标（env.sshs 之一）
     const usedTargets = [...new Set(mods.filter(m => m.enabled).flatMap(m => instanceList(env, m).map(i => i.target)))]
     const missing = []
-    if (!hasRsync && !rcloneBin) missing.push('rsync（或 rclone）')
+    if (!hasRsync && !rcloneBin && !scpBin) missing.push('rsync（或 rclone/scp）')
     if ((hasRsync || needSsh) && !(await which('ssh'))) missing.push('ssh')
     // sshpass：rsync 密码传输恒需要；rclone 模式自身支持密码，仅「密码 + 远程命令」时才需要
-    const needSshpass = usedTargets.some(t => t.password) && (hasRsync || needSsh)
+    const needSshpass = usedTargets.some(t => t.password) && (hasRsync || needSsh || (!rcloneBin && !!scpBin))
     const sshpass = needSshpass ? await which('sshpass') : null
     if (missing.length) {
-      broadcast(`错误: 本机未找到 ${missing.join('、')}（须在 PATH 中）。${IS_WIN ? 'Windows 可安装 rclone 替代 rsync（https://rclone.org），ssh 用系统自带 OpenSSH' : '请先安装 rsync（或 rclone）与 OpenSSH'}\n`)
+      broadcast(`错误: 本机未找到 ${missing.join('、')}（须在 PATH 中）。${IS_WIN ? 'Windows 服务端单文件可用系统自带 OpenSSH 的 scp；前端/目录模块请安装 rclone（https://rclone.org）' : '请先安装 rsync（或 rclone/scp）与 OpenSSH'}\n`)
       code = 127
     } else if (!hasRsync && rcloneBin && usedTargets.some(t => t.proxyType && t.password)) {
       // rclone 回退走 --sftp-ssh 外部 ssh（须免密登录），密码被忽略；该组合不可用须提前拦截
@@ -420,7 +444,7 @@ async function runDeployment(env, mods) {
       code = 127
     } else if (needSshpass && !sshpass) {
       broadcast(IS_WIN
-        ? '错误: 远程命令 + SSH 密码需要 sshpass，而 Windows 无此工具；请改用密钥认证（SSH 自定义选项填 -i 私钥路径，并清空密码），或移除远程命令让 rclone 直接同步\n'
+        ? '错误: 该路径下 SSH 密码需要 sshpass，而 Windows 无此工具；请改用密钥认证（SSH 自定义选项填 -i 私钥路径，并清空密码）\n'
         : '错误: 配置了 SSH 密码但本机没有 sshpass。请先安装: brew install hudochenkov/sshpass/sshpass\n')
       code = 127
     } else {
@@ -447,7 +471,7 @@ async function runDeployment(env, mods) {
           }
         }
         if (code !== 0) break
-        const res = await deployModule(env, m, sshpass, rclone)
+        const res = await deployModule(env, m, sshpass, rclone, scpBin)
         if (res.code !== 0) {
           if (running?.record) { running.record.failedModule = m.name; running.record.failedStep = res.step }
           code = res.code

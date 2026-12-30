@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { cleanTarget, buildRcloneArgs, sshProxyTokens, sshProxyShellArg, buildSshBase, testSsh } from '../server/deployment.js'
+import { cleanTarget, buildRcloneArgs, buildScpArgs, sshProxyTokens, sshProxyShellArg, buildSshBase, testSsh } from '../server/deployment.js'
 
 const env = { projectPath: '/proj' }
 const mod = (over) => ({
@@ -66,6 +66,18 @@ test('buildRcloneArgs：服务端单文件走 copyto，目录源仍 copy', () =>
   assert.equal(buildRcloneArgs(ssh, mod({ remotePath: '/opt/app' }), dir + '/', rclone)[0], 'copy')
   // 前端永远是 sync
   assert.equal(buildRcloneArgs(ssh, mod({ kind: 'front', remotePath: '/www' }), jar, rclone)[0], 'sync')
+})
+
+test('buildScpArgs：单文件传完整文件路径，带端口/密钥/自定义选项/代理/密码', () => {
+  const t = { host: 'h', port: 2222, user: 'u', password: '', keyFile: '/k/id_rsa', options: '-o StrictHostKeyChecking=no', proxyType: '' }
+  const args = buildScpArgs(t, '/proj/app.jar', '/opt/app/app.jar', false)
+  assert.deepEqual(args.slice(0, 7), ['scp', '-P', '2222', '-i', '/k/id_rsa', '-o', 'StrictHostKeyChecking=no'])
+  assert.deepEqual(args.slice(-2), ['/proj/app.jar', 'u@h:/opt/app/app.jar'])
+  // 密码走 sshpass -e（SSHPASS 环境变量由调用方注入）
+  assert.deepEqual(buildScpArgs(t, '/proj/app.jar', '/opt/app/app.jar', true).slice(0, 2), ['sshpass', '-e'])
+  // 跳板代理选项与 ssh 同源
+  const jump = buildScpArgs({ host: 'h', port: 22, user: 'u', proxyType: 'jump', jumpHost: 'b.com' }, '/a.jar', '/r/a.jar', false)
+  assert.ok(jump.includes('ProxyCommand=ssh -p 22 -o BatchMode=yes -W %h:%p root@b.com'))
 })
 
 test('buildRcloneArgs：无密码时取 SSH 选项里的 -i 作为密钥文件', () => {

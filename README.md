@@ -20,11 +20,11 @@
 | --- | --- |
 | Node.js | >= 22 |
 | DSH | ^0.4.0-rc.1 |
-| 部署机工具 | `rsync`（或 `rclone`）、`ssh`；rsync + SSH 密码时另需 `sshpass`（无 Windows 版） |
+| 部署机工具 | `rsync`（或 `rclone`/`scp`）、`ssh`；rsync/scp + SSH 密码时另需 `sshpass`（无 Windows 版） |
 
-> **同步工具回退**：本机有 `rsync` 优先用 rsync over ssh；没有 rsync 时自动回退 `rclone`（SFTP 后端）：前端模块用 `rclone sync`（自带镜像删除，等价 `--delete`），服务端模块目录用 `rclone copy`、单文件（如 JAR，`remotePath` 须写完整文件路径）用 `rclone copyto`（均不删除）。rclone 同步自身支持密码与密钥（密钥取 SSH 自定义选项里的 `-i`），不依赖 sshpass。
+> **同步工具回退**：本机有 `rsync` 优先用 rsync over ssh；没有 rsync 时，服务端单文件（如 JAR，`remotePath` 须写完整文件路径）若 `scp` 可用且认证不依赖缺失的 sshpass 则优先 `scp`，其余回退 `rclone`（SFTP 后端）：前端模块用 `rclone sync`（自带镜像删除，等价 `--delete`），服务端模块目录用 `rclone copy`、单文件用 `rclone copyto`（均不删除）。rclone 同步自身支持密码与密钥（密钥取 SSH 自定义选项里的 `-i`），不依赖 sshpass。
 >
-> **Windows 主机**：Gradle 构建（`gradlew.bat`）、JDK 自动发现（`JAVA_HOME` + 常见安装目录）、目录浏览均可原生工作。装一个 [rclone](https://rclone.org) 即可获得完整同步能力（含密码认证）；仅当模块配置了远程命令时才需要系统自带 OpenSSH 的 `ssh`——远程命令 + 密码依赖 sshpass（Windows 无此工具），请改用密钥认证（SSH 自定义选项填 `-i 私钥路径`，并清空密码）。
+> **Windows 主机**：Gradle 构建（`gradlew.bat`）、JDK 自动发现（`JAVA_HOME` + 常见安装目录）、目录浏览均可原生工作。服务端单文件可直接用系统自带 OpenSSH 的 `scp`（密钥/agent）；装一个 [rclone](https://rclone.org) 可获得前端/目录同步及密码认证能力。远程命令或 scp + 密码依赖 sshpass（Windows 无此工具），请改用密钥认证（SSH 自定义选项填 `-i 私钥路径`，并清空密码）。
 
 > **跳板 / 代理**：SSH 目标支持「SSH 跳板」（ProxyCommand 转发，跳板仅密钥/agent 认证）与「SOCKS5 / HTTP 代理」（OpenBSD `nc`，不支持代理自身认证）。rsync/ssh 路径下代理可与目标密码同时使用；rclone 回退同步经 `--sftp-ssh` 外部 ssh，密码被忽略——「代理/跳板 + 密码」组合请改用密钥认证或安装 rsync。
 
